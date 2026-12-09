@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import SigmaMusicPlayer from '../components/sigma/SigmaMusicPlayer.vue';
 import SigmaHotkeyIntro from '../components/sigma/SigmaHotkeyIntro.vue';
 import { usePlayerStore } from '../stores/player.js';
 import { useSettingsStore } from '../stores/settings.js';
+const route = useRoute();
 const router = useRouter();
+const isSettingsMode = computed(() => route.path === '/settings');
 const player = usePlayerStore();
 const settings = useSettingsStore();
 
@@ -62,6 +64,7 @@ onMounted(() => {
         <SigmaMusicPlayer
           :player="player"
           :spectrum-enabled="settings.spectrum"
+          :settings-mode="isSettingsMode"
           @request-settings="router.push('/settings')"
           @request-lyrics="router.push('/lyrics')"
           @toggle-spectrum="toggleSpectrum"
@@ -124,7 +127,7 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  z-index: 60;
+  z-index: 150;
 }
 
 .hotkey-intro-overlay {

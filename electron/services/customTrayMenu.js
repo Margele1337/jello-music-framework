@@ -5,7 +5,7 @@ import { checkForUpdates } from './updater.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TRAY_MENU_WIDTH = 260;
-const TRAY_MENU_HEIGHT = 340;
+const TRAY_MENU_HEIGHT = 330;
 
 // 自定义托盘菜单（移植旧版 customTrayMenuService）：右键托盘弹出的自绘 HTML
 // 菜单窗（歌曲卡片 + 播放控制 + 动作列表），失焦/ESC 关闭。
@@ -35,12 +35,16 @@ class CustomTrayMenuService {
       return !!this.menuWindow && !this.menuWindow.isDestroyed() && this.menuWindow.webContents === sender;
     };
 
-    ipcMain.on('tray-menu:ready', () => {
+    ipcMain.on('tray-menu:ready', (event) => {
+      if (!isMenuSender(event)) return;
       if (this.pendingState) this.pushState(this.pendingState);
       else void this.refresh();
     });
 
-    ipcMain.on('tray-menu:hide', () => this.hide());
+    ipcMain.on('tray-menu:hide', (event) => {
+      if (!isMenuSender(event)) return;
+      this.hide();
+    });
 
     ipcMain.on('tray-menu:action', (event, action) => {
       if (!isMenuSender(event)) {

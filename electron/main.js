@@ -29,6 +29,7 @@ import {
 import { installSigmaSizeGuard } from './services/sigmaSizeGuard.js';
 // 顶层 import 即触发 jello-local 协议的 privileged 注册（必须先于 app ready）
 import { initLocalProtocol } from './services/localLibrary.js';
+import { stopForegroundFullscreenWatcher } from './services/fullscreenWatcher.js';
 
 // 设置与本地音乐库放在独立目录，避免与完整客户端互相覆盖。
 app.setName('Jello Music Framework');
@@ -414,6 +415,7 @@ app.on('before-quit', (event) => {
   customTrayMenu.cleanup();
   destroyDesktopLyrics();
   destroySpectrumHud();
+  stopForegroundFullscreenWatcher();
   app.quit();
 });
 

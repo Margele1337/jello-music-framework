@@ -17,14 +17,23 @@ class FakeAudio {
     this.playImpl = null;
   }
 
-  addEventListener(type, fn) {
-    (this.listeners[type] ||= []).push(fn);
+  addEventListener(type, fn, options) {
+    const entry = options?.once ? (() => {
+      this.removeEventListener(type, entry);
+      fn();
+    }) : fn;
+    fn._onceWrapper = entry;
+    (this.listeners[type] ||= []).push(entry);
   }
 
-  removeEventListener() {}
+  removeEventListener(type, fn) {
+    const list = this.listeners[type];
+    if (!list) return;
+    this.listeners[type] = list.filter((item) => item !== fn && item !== fn?._onceWrapper);
+  }
 
   dispatch(type) {
-    for (const fn of this.listeners[type] || []) fn();
+    for (const fn of [...(this.listeners[type] || [])]) fn();
   }
 
   play() {
@@ -431,4 +440,91 @@ test('song change and pause push sanitized state to the bridge', async () => {
   assert.deepEqual(Object.keys(last.queue[0]).sort(), [
     'albumAudioId', 'albumId', 'author', 'hash', 'img', 'name', 'timeLength'
   ]);
+});
+
+test('cancelled loadedmetadata restore seek never fires after switching songs', async () => {
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  localResolve = async (hash) => {
+    if (hash === 'r0') {
+      await firstGate;
+      return { exists: true, url: 'jello-local://audio/r0', ext: 'mp3' };
+    }
+    return { exists: true, url: 'jello-local://audio/r1', ext: 'mp3' };
+  };
+
+  storedPlaybackState = {
+    queue: [
+      { hash: 'r0', name: '歌0', timeLength: 60000 },
+      { hash: 'r1', name: '歌1', timeLength: 120000 }
+    ],
+    index: 0,
+    mode: 1,
+    progress: 55
+  };
+  setActivePinia(createPinia());
+  useSettingsStore();
+  const player = usePlayerStore();
+  await player.restorePersistedState();
+
+  const element = player.audio;
+  element.currentTime = 0;
+
+  // 先加载 r0（带着 resumeAt = 55 等待解析），接着直接切到 r1
+  const firstLoad = player.loadCurrent();
+  await sleep(5);
+  releaseFirst();
+  await firstLoad;
+
+  // 刚拿到 r0 后立即切到 r1：r0 的 loadedmetadata 监听应被取消
+  player.playIndex(1);
+  await sleep(15);
+  element.dispatch('loadedmetadata');
+  assert.equal(element.currentTime, 0);
+});
+
+test('clearQueue and removing active/last queue track halt stale playback', async () => {
+  stubApi();
+  const player = setupPlayer({ queueSize: 2 });
+  await player.loadCurrent();
+  assert.equal(player.playing, true);
+  assert.ok(player.audio.src.includes('h0'));
+
+  // 删掉正在播放的首曲：自动切播剩下的 h1
+  player.removeFromQueue(0);
+  await sleep(15);
+  assert.equal(player.currentSong?.hash, 'h1');
+  assert.ok(player.audio.src.includes('h1'));
+
+  // 删掉最后一首：清空队列并立即停播
+  player.removeFromQueue(0);
+  assert.equal(player.queue.length, 0);
+  assert.equal(player.playing, false);
+  assert.equal(player.audio.paused, true);
+  assert.equal(player.audio.src, '');
+
+  // 重新起播再 clearQueue：同样必须停播并清空状态
+  player.playSongList([{ hash: 'x1' }, { hash: 'x2' }]);
+  await sleep(15);
+  assert.equal(player.playing, true);
+  player.clearQueue();
+  assert.equal(player.playing, false);
+  assert.equal(player.audio.paused, true);
+  assert.equal(player.audio.src, '');
+});
+
+test('pruneShuffleHistory preserves exact cursor position when song indices repeat', () => {
+  setActivePinia(createPinia());
+  const player = usePlayerStore();
+  player.queue = Array.from({ length: 5 }, (_, i) => ({ hash: `s${i}` }));
+  player.mode = 0;
+  player.index = 0; // 不删当前曲，仅测试历史游标
+  // 索引 2 在历史中出现两次，游标指向第二次出现（下标 2）
+  player.shuffleHistory = [2, 1, 2, 4];
+  player.shuffleCursor = 2;
+  player.shuffleCycle = [1, 2, 4];
+
+  player.removeFromQueue(3); // 删除下标 3：下标 4 前移为 3，下标 2 保持第 2 次出现的位置
+  assert.deepEqual(player.shuffleHistory, [2, 1, 2, 3]);
+  assert.equal(player.shuffleCursor, 2);
 });

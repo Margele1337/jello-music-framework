@@ -37,9 +37,9 @@ test('sanitize clamps volume and rejects wrong types', () => {
 
 test('sanitize validates spectrum preset and opacity ranges', () => {
   assert.deepEqual(sanitizeSettings({ spectrumPreset: 'retro' }), {});
-  assert.deepEqual(sanitizeSettings({ spectrumPreset: 'original' }), { spectrumPreset: 'original' });
+  assert.deepEqual(sanitizeSettings({ spectrumPreset: 'original' }), { spectrumPreset: 'legacy' });
   assert.deepEqual(sanitizeSettings({ spectrumPreset: 'legacy' }), { spectrumPreset: 'legacy' });
-  // 历史存档里的 wide（旧预设 2）迁移到 legacy
+  // 历史存档里的 wide/original 均迁移到 legacy
   assert.deepEqual(sanitizeSettings({ spectrumPreset: 'wide' }), { spectrumPreset: 'legacy' });
   assert.equal(SETTING_DEFAULTS.spectrumPreset, 'legacy');
 
@@ -53,6 +53,12 @@ test('sanitize validates spectrum preset and opacity ranges', () => {
   assert.deepEqual(sanitizeSettings({ spectrumMouseFade: false }), { spectrumMouseFade: false });
   assert.deepEqual(sanitizeSettings({ spectrumMouseFadeRadius: 9999 }), { spectrumMouseFadeRadius: 600 });
   assert.deepEqual(sanitizeSettings({ spectrumMouseFadeRadius: 10 }), { spectrumMouseFadeRadius: 80 });
+  // 攒批推进间隔：夹在 [0, 1000] 并取整，默认 250ms
+  assert.deepEqual(sanitizeSettings({ spectrumBurstMs: 120.4 }), { spectrumBurstMs: 120 });
+  assert.deepEqual(sanitizeSettings({ spectrumBurstMs: -5 }), { spectrumBurstMs: 0 });
+  assert.deepEqual(sanitizeSettings({ spectrumBurstMs: 5000 }), { spectrumBurstMs: 1000 });
+  assert.deepEqual(sanitizeSettings({ spectrumBurstMs: 'x' }), {});
+  assert.equal(SETTING_DEFAULTS.spectrumBurstMs, 250);
 });
 
 test('sanitize validates new audio/system settings', () => {

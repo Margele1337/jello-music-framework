@@ -1,9 +1,14 @@
 <template>
-  <div class="sigma-music-player" :class="{ translucent, revealing: !shellDocked, docked: shellDocked }" @pointerdown="onPointerDown">
-    <!-- 右侧面板 #262626 80% -->
-    <div class="smp-right-panel"></div>
-    <!-- 左侧面板 black 95% -->
-    <div class="smp-left-panel"></div>
+  <div
+    class="sigma-music-player"
+    :class="{ translucent, revealing: revealing && !shellDocked, docked: shellDocked }"
+    @animationend="onRevealAnimationEnd"
+    @pointerdown="onPointerDown"
+  >
+    <!-- 右侧面板 #262626 80%（设置页加深到 94% 保证文字清晰） -->
+    <div class="smp-right-panel" :class="{ 'is-settings': settingsMode }"></div>
+    <!-- 左侧面板 black 95%（设置页加深到 98%） -->
+    <div class="smp-left-panel" :class="{ 'is-settings': settingsMode }"></div>
 
     <!-- 底部封面条（模糊封面裁切 20%） -->
     <canvas class="smp-strip" ref="stripCanvas" width="800" height="94"></canvas>
@@ -14,19 +19,19 @@
     <div class="smp-artwork" :style="artworkStyle"></div>
 
     <!-- 歌名 / 歌手（无歌手时为单行 Jello Music，位于 y=562）：Java2D 图集渲染 + 原版跑马灯 -->
-    <SigmaText class="smp-title" :class="{ single: !titleLine2 }" :text="titleLine1" :size="14" :box-width="190" :box-height="16" align="center" scroll :phase="0" />
-    <SigmaText class="smp-subtitle" v-if="titleLine2" :text="titleLine2" :size="14" :box-width="190" :box-height="16" align="center" scroll :phase="0" />
+    <SigmaText class="smp-title" :class="{ single: !titleLine2 }" :text="titleLine1" :size="14" :box-width="190" :box-height="21" align="center" scroll :phase="0" />
+    <SigmaText class="smp-subtitle" v-if="titleLine2" :text="titleLine2" :size="14" :box-width="190" :box-height="21" align="center" scroll :phase="0" />
 
     <!-- 时长 -->
-    <SigmaText class="smp-time-left" :text="elapsedText" :size="14" :box-height="16" />
-    <SigmaText class="smp-time-right" :text="durationText" :size="14" :box-width="50" :box-height="16" align="right" />
+    <SigmaText class="smp-time-left" :text="elapsedText" :size="14" :box-height="21" />
+    <SigmaText class="smp-time-right" :text="durationText" :size="14" :box-width="50" :box-height="21" align="right" />
 
-    <!-- Logo：可变细字重，贴近旧 Jello 图标的字标 -->
-    <span class="smp-logo">Jello</span>
-    <span class="smp-logo-sub">music</span>
+    <!-- Logo：设置页时柔和淡出，由设置左栏替换字标 -->
+    <span class="smp-logo" :class="{ 'smp-layer-hidden': settingsMode }">Jello</span>
+    <span class="smp-logo-sub" :class="{ 'smp-layer-hidden': settingsMode }">music</span>
 
-    <!-- 左栏歌单（每日推荐 / 我喜欢 / 我的歌单…），位于封面之下 -->
-    <SigmaPlaylistPanel class="smp-playlist" :temporary-playlist="temporaryPlaylist" @select="onPlaylistSelect" />
+    <!-- 左栏歌单（每日推荐 / 我喜欢 / 我的歌单…），位于封面之下；设置页时平滑隐去 -->
+    <SigmaPlaylistPanel class="smp-playlist" :class="{ 'smp-layer-hidden': settingsMode }" :temporary-playlist="temporaryPlaylist" @select="onPlaylistSelect" />
 
     <!-- 控制按钮 -->
     <SigmaSmallImage class="smp-prev" :src="backwardsImg" @click="player?.playPrevious?.()" />
@@ -58,8 +63,9 @@
       <svg viewBox="0 0 14 14"><rect x="6" y="0" width="2" height="14"/><rect x="0" y="6" width="14" height="2"/></svg>
     </button>
 
-    <!-- 搜索框 + 结果网格 -->
+    <!-- 搜索框 + 结果网格（设置页时平滑隐去，让上方右栏承载设置内容） -->
     <SigmaSearchBox
+      :class="{ 'smp-layer-hidden': settingsMode }"
       ref="searchBoxRef"
       :player="player"
       @open-playlist="onOpenSearchPlaylist"
@@ -94,7 +100,8 @@ import { useSigmaWindowDrag } from '../../composables/useSigmaWindowDrag.js';
 
 const props = defineProps({
   player: { type: Object, default: null },
-  spectrumEnabled: { type: Boolean, default: false }
+  spectrumEnabled: { type: Boolean, default: false },
+  settingsMode: { type: Boolean, default: false }
 });
 
 const emit = defineEmits(['request-settings', 'request-lyrics', 'toggle-spectrum']);
@@ -371,7 +378,11 @@ const playGuessYouLike = async () => {
 const docked = ref(false);
 const shellDocked = ref(false);
 const undockRequested = ref(false);
+const revealing = ref(true);
 const translucent = computed(() => docked.value && !undockRequested.value);
+const onRevealAnimationEnd = (event) => {
+  if (event.animationName === 'sigma-reveal') revealing.value = false;
+};
 let unsubscribeDock = null;
 let unsubscribeOverhang = null;
 let dockedTimer = null;
@@ -512,15 +523,19 @@ onMounted(() => {
   unsubscribeDock = window.jello?.windowControl?.onDockChanged?.((value) => {
     // value=true → 吸附收起，undockRequested=false；value=false → 主进程开始滑出，
     // undockRequested 置 true —— 点击瞬间就开始 150ms 变亮（原版「醒来」效果）。
-    // shellDocked 翻转驱动 elastic reveal 重放（主进程状态不变时 early-return，
-    // 收到的 dock 事件必然是真·状态切换，CSS animation 每次都会重放）。
-    undockRequested.value = !value;
-    shellDocked.value = !!value;
-    ipcOverhang = value ? true : null;
+    // revealing 仅在 dock → undock 时触发一次（动画结束即清除），避免 fill-mode
+    // 锁住 opacity 导致拖拽右缘越界时 .translucent 无法变半透明。
+    const nextDocked = !!value;
+    if (!nextDocked && shellDocked.value) revealing.value = true;
+    else if (nextDocked) revealing.value = false;
+    undockRequested.value = !nextDocked;
+    shellDocked.value = nextDocked;
+    ipcOverhang = nextDocked ? true : null;
     updateDockedState();
   }) || null;
   unsubscribeOverhang = window.jello?.windowControl?.onOverhangChanged?.((value) => {
-    // 拖拽越界的权威信号：右缘越过屏幕右缘时半透明（原版 MusicPlayer.draw）
+    // 拖拽越界的权威信号：右缘越过屏幕右缘时立即取消 reveal 锁，80ms 淡至 50% 透明
+    if (value) revealing.value = false;
     ipcOverhang = !!value;
     updateDockedState();
   }) || null;
@@ -566,12 +581,10 @@ onBeforeUnmount(() => {
   transition-duration: 80ms;
 }
 
-/* 呼出（dock → undock）时播 elastic reveal 动画（原版 ClickGuiScreen.draw 1:1 复刻）：
-   elastic(p,period) = 2^(-10p) × sin((p - period/4) × 2π / period) + 1
-   打开：a = elastic(p, 0.8) × 0.5 + 0.5
-   scale = 1.5 - a × 0.5（以自身中心为原点），26 点离线采样。 */
+/* 呼出（dock → undock）时播 elastic reveal 缩放动画（原版 ClickGuiScreen.draw 1:1 复刻）：
+   仅驱动 transform（不覆盖 opacity，由 .translucent 独立控制 80ms/150ms 淡入淡出）。 */
 .sigma-music-player.revealing {
-  animation: sigma-reveal 450ms linear both;
+  animation: sigma-reveal 450ms linear;
 }
 
 /* 收起态：不给缩放动画（原版 sigma-shell--docked 行为） */
@@ -580,33 +593,33 @@ onBeforeUnmount(() => {
 }
 
 @keyframes sigma-reveal {
-  0% { transform: scale(1.25); opacity: 0.5; }
-  3.85% { transform: scale(1.1828); opacity: 0.6343; }
-  7.69% { transform: scale(1.1207); opacity: 0.7586; }
-  11.54% { transform: scale(1.0693); opacity: 0.8614; }
-  15.38% { transform: scale(1.0305); opacity: 0.939; }
-  19.23% { transform: scale(1.004); opacity: 0.992; }
-  23.08% { transform: scale(0.9879); opacity: 1; }
-  26.92% { transform: scale(0.98); opacity: 1; }
-  30.77% { transform: scale(0.9778); opacity: 1; }
-  34.62% { transform: scale(0.9793); opacity: 1; }
-  38.46% { transform: scale(0.9827); opacity: 1; }
-  42.31% { transform: scale(0.9869); opacity: 1; }
-  46.15% { transform: scale(0.991); opacity: 1; }
-  50% { transform: scale(0.9945); opacity: 1; }
-  53.85% { transform: scale(0.9972); opacity: 1; }
-  57.69% { transform: scale(0.9992); opacity: 1; }
-  61.54% { transform: scale(1.0004); opacity: 0.9992; }
-  65.38% { transform: scale(1.0011); opacity: 0.9978; }
-  69.23% { transform: scale(1.0014); opacity: 0.9973; }
-  73.08% { transform: scale(1.0014); opacity: 0.9973; }
-  76.92% { transform: scale(1.0012); opacity: 0.9977; }
-  80.77% { transform: scale(1.0009); opacity: 0.9982; }
-  84.62% { transform: scale(1.0007); opacity: 0.9987; }
-  88.46% { transform: scale(1.0004); opacity: 0.9991; }
-  92.31% { transform: scale(1.0002); opacity: 0.9995; }
-  96.15% { transform: scale(1.0001); opacity: 0.9998; }
-  100% { transform: scale(1); opacity: 1; }
+  0% { transform: scale(1.25); }
+  3.85% { transform: scale(1.1828); }
+  7.69% { transform: scale(1.1207); }
+  11.54% { transform: scale(1.0693); }
+  15.38% { transform: scale(1.0305); }
+  19.23% { transform: scale(1.004); }
+  23.08% { transform: scale(0.9879); }
+  26.92% { transform: scale(0.98); }
+  30.77% { transform: scale(0.9778); }
+  34.62% { transform: scale(0.9793); }
+  38.46% { transform: scale(0.9827); }
+  42.31% { transform: scale(0.9869); }
+  46.15% { transform: scale(0.991); }
+  50% { transform: scale(0.9945); }
+  53.85% { transform: scale(0.9972); }
+  57.69% { transform: scale(0.9992); }
+  61.54% { transform: scale(1.0004); }
+  65.38% { transform: scale(1.0011); }
+  69.23% { transform: scale(1.0014); }
+  73.08% { transform: scale(1.0014); }
+  76.92% { transform: scale(1.0012); }
+  80.77% { transform: scale(1.0009); }
+  84.62% { transform: scale(1.0007); }
+  88.46% { transform: scale(1.0004); }
+  92.31% { transform: scale(1.0002); }
+  96.15% { transform: scale(1.0001); }
+  100% { transform: scale(1); }
 }
 
 /* ===== 面板 ===== */
@@ -617,6 +630,11 @@ onBeforeUnmount(() => {
   width: 550px;
   height: 506px;
   background: rgba(38, 38, 38, 0.8);
+  transition: background 0.22s ease;
+}
+
+.smp-right-panel.is-settings {
+  background: rgba(24, 24, 26, 0.94);
 }
 
 .smp-left-panel {
@@ -626,6 +644,11 @@ onBeforeUnmount(() => {
   width: 250px;
   height: 506px;
   background: rgba(0, 0, 0, 0.95);
+  transition: background 0.22s ease;
+}
+
+.smp-left-panel.is-settings {
+  background: rgba(0, 0, 0, 0.98);
 }
 
 /* ===== 底部封面条 ===== */
@@ -686,30 +709,30 @@ onBeforeUnmount(() => {
 
 .smp-title {
   left: 30px;
-  top: 550px;
+  top: 547px;
   width: 190px;
   text-align: center;
 }
 
 .smp-title.single {
-  top: 562px;
+  top: 559px;
 }
 
 .smp-subtitle {
   left: 30px;
-  top: 570px;
+  top: 567px;
   width: 190px;
   text-align: center;
 }
 
 .smp-time-left {
   left: 264px;
-  top: 568px;
+  top: 565px;
 }
 
 .smp-time-right {
   left: 736px;
-  top: 568px;
+  top: 565px;
   width: 50px;
   text-align: right;
 }
@@ -900,5 +923,23 @@ onBeforeUnmount(() => {
   z-index: 50;
   cursor: pointer;
   -webkit-app-region: no-drag;
+}
+
+/* 设置页进出时，底壳与底栏保持常驻，主面板上的 Logo / 歌单 / 搜索列表平滑让位 */
+.smp-logo,
+.smp-logo-sub,
+.smp-playlist,
+.sigma-search-box {
+  transition: opacity 0.22s ease 0.07s, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1) 0.07s;
+}
+
+.smp-logo.smp-layer-hidden,
+.smp-logo-sub.smp-layer-hidden,
+.smp-playlist.smp-layer-hidden,
+.sigma-search-box.smp-layer-hidden {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.16s ease;
 }
 </style>
